@@ -61,6 +61,7 @@ from __future__ import annotations
 
 import builtins as _builtins
 import json as _json
+import re as _re
 import typing as _typing";
 
 const SDK_IMPORTS: &str = "from mcp.types import CallToolResult as _CallToolResult
@@ -85,7 +86,15 @@ def _complete(tool: _builtins.str, result: _CallToolResult) -> _CallToolResult:
 def _structured(tool: _builtins.str, result: _CallToolResult) -> _typing.Any:
     if _complete(tool, result).structured_content is None:
         raise ToolError(tool, result, \"the result has no structured content\")
-    return result.structured_content";
+    return result.structured_content
+
+def _words(name: _builtins.str) -> _builtins.list[_builtins.str]:
+    return _re.findall(\"[a-z0-9]+\", _re.sub(\"([a-z0-9])([A-Z])\", r\"\\1 \\2\", name).lower())
+
+def _no_such_tool(name: _builtins.str, signatures: _builtins.list[_builtins.list[_builtins.str]]) -> _builtins.str:
+    guess = set(_words(name))
+    ranked = sorted(signatures, key=lambda tool: -sum(word in guess for word in _words(tool[0])))
+    return f\"{name}: no such tool; the tools are \" + \", \".join(signature for _, signature in ranked)";
 
 fn identifier(name: &str) -> bool {
     let mut bytes = name.bytes();
@@ -515,12 +524,9 @@ pub fn package(name: &str, catalog: &Catalog, tools: &Tools) -> Result<Files, Re
     };
     let alias = format!("{}TypeAlias", spelling.typing);
     let mut exports: [Vec<String>; 4] = Default::default();
-    let no_such_tool = quoted(&format!(
-        ": {}",
-        catalog.no_such_tool(methods.iter().map(String::as_str), "**")
-    ));
+    let signatures = catalog.signatures(methods.iter().map(String::as_str), "**");
     let mut body = vec![format!(
-        "class {class}:\n    def __init__(self, caller: Caller) -> None:\n        self._caller = caller\n\n    def __getattr__(self, name: _builtins.str) -> _typing.NoReturn:\n        raise _builtins.AttributeError(name + {no_such_tool})"
+        "class {class}:\n    def __init__(self, caller: Caller) -> None:\n        self._caller = caller\n\n    def __getattr__(self, name: _builtins.str) -> _typing.NoReturn:\n        raise _builtins.AttributeError(_no_such_tool(name, {signatures}))"
     )];
     let mut declared = vec![format!(
         "class {class}:\n    def __init__(self, caller: Caller) -> None: ..."

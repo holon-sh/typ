@@ -20,6 +20,13 @@ const CLIENT: &str = r#"export class ToolError extends Error {
   }
 }
 const text = result => Array.isArray(result.content) ? result.content.filter(part => part.type === "text").map(part => part.text).join("\n") : "";
+const words = name => name.replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase().match(/[a-z0-9]+/g) ?? [];
+const noSuchTool = name => {
+  const guess = new Set(words(name));
+  const shared = ([tool]) => words(tool).filter(word => guess.has(word)).length;
+  const ranked = [...signatures].sort((a, b) => shared(b) - shared(a));
+  return `no such tool; the tools are ${ranked.map(([, signature]) => signature).join(", ")}`;
+};
 export function client(caller) {
   const call = async (tool, structured, input) => {
     const result = await caller.callTool({ name: tool, arguments: input });
@@ -31,7 +38,7 @@ export function client(caller) {
   return new Proxy(Object.fromEntries(tools.map(({ name, outputSchema }) => [name, (input = {}) => call(name, outputSchema !== undefined, input)])), {
     get(methods, key) {
       if (typeof key === "symbol" || key in methods || key === "then" || key === "toJSON") return methods[key];
-      throw new ToolError(key, undefined, noSuchTool);
+      throw new ToolError(key, undefined, noSuchTool(key));
     },
   });
 }
@@ -242,14 +249,14 @@ fn write_types(catalog: &Catalog, tools: &Tools, scope: &Scope) -> [String; 2] {
 pub fn package(_: &str, catalog: &Catalog, tools: &Tools) -> Result<Files, Refusal> {
     let scope = Scope::new(catalog, Allocator::reserving(&EXPORT_NAMES));
     let [client, index] = write_types(catalog, tools, &scope);
-    let no_such_tool = quoted(&catalog.no_such_tool(catalog.tools.keys().map(String::as_str), ""));
+    let signatures = catalog.signatures(catalog.tools.keys().map(String::as_str), "");
     let tools = quoted(&encode_tools(tools));
     Ok(vec![
         ("client.d.mts", client),
         (
             "index.mjs",
             format!(
-                "export const tools = JSON.parse({tools});\nconst noSuchTool = {no_such_tool};\n{CLIENT}"
+                "export const tools = JSON.parse({tools});\nconst signatures = {signatures};\n{CLIENT}"
             ),
         ),
         ("index.d.mts", index),

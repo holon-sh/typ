@@ -3,6 +3,7 @@ use std::collections::hash_map;
 use std::iter;
 use std::ops::Index;
 
+use crate::json::quoted;
 use crate::names::{Allocator, Map, type_identifier};
 use crate::schema::{self, Cyclic, Kind, Literal, Parsed, ParsedShape, parse_shape};
 use crate::tools::{Refusal, Tools};
@@ -161,11 +162,8 @@ impl Catalog {
         tools.map(|tool| names.unique(&name(tool))).collect()
     }
 
-    pub fn no_such_tool<'n>(
-        &self,
-        names: impl IntoIterator<Item = &'n str>,
-        unpack: &str,
-    ) -> String {
+    /// Each tool's name and signature as a list literal that JavaScript and Python both read.
+    pub fn signatures<'n>(&self, names: impl IntoIterator<Item = &'n str>, unpack: &str) -> String {
         let declarations = &self.declarations;
         let signatures = self.tools.values().zip(names).map(|(tool, name)| {
             let alternatives = match declarations.expanded(&tool.input.value) {
@@ -186,10 +184,10 @@ impl Catalog {
                 });
                 format!("{unpack}{{{}}}", fields.collect::<Vec<_>>().join(", "))
             });
-            format!("{name}({})", alternatives.collect::<Vec<_>>().join(" | "))
+            let signature = format!("{name}({})", alternatives.collect::<Vec<_>>().join(" | "));
+            format!("[{}, {}]", quoted(name), quoted(&signature))
         });
-        let signatures = signatures.collect::<Vec<_>>().join(", ");
-        format!("no such tool; the tools are {signatures}")
+        format!("[{}]", signatures.collect::<Vec<_>>().join(", "))
     }
 }
 

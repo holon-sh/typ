@@ -745,3 +745,40 @@ fn each_tool_gets_one_method() {
         assert_eq!(calls(target, &named(tools)), expected.collect(), "{target}");
     }
 }
+
+#[test]
+#[ignore = "needs tooling/ installed"]
+fn an_unknown_tool_lists_the_tools_that_share_its_words_first() {
+    let tools = named([
+        "get_article",
+        "search-wikipedia",
+        "test_wikipedia_connectivity",
+    ]);
+    let app = Scratch::new("closest-typescript");
+    app.write_client("typescript", "wiki", &tools);
+    app.write(
+        "closest.mjs",
+        r#"import assert from "node:assert/strict";
+import { client } from "./wiki/index.mjs";
+assert.throws(() => client({}).wikipediaSearch, /search-wikipedia\(.*test_wikipedia_connectivity\(.*get_article\(/);
+"#,
+    );
+    app.run("node", &["closest.mjs"]);
+
+    let app = Scratch::new("closest-python");
+    app.write_client("python", "wiki", &tools);
+    app.write(
+        "closest.py",
+        r#"import re
+from wiki import Wiki
+
+try:
+    Wiki(None).wikipediaSearch
+except AttributeError as error:
+    assert re.search(r"search_wikipedia\(.*test_wikipedia_connectivity\(.*get_article\(", str(error)), error
+else:
+    raise AssertionError
+"#,
+    );
+    app.run(installed(".venv/bin/python"), &["closest.py"]);
+}
