@@ -5,7 +5,9 @@ use crate::json::quoted;
 use crate::names::Allocator;
 use crate::schema::{Literal, LiteralKind};
 use crate::share::{Catalog, EXPORT_NAMES, Field, Rest, Scope, Type};
-use crate::tools::{Doc, Refusal, Tool, Tools, doc, encode_tools, paragraphs, plain, section};
+use crate::tools::{
+    Doc, Notes, Refusal, Tool, Tools, doc, encode_tools, paragraphs, plain, section,
+};
 
 const INDEX: &str = "// client(caller).<tool>(Inputs[tool]) resolves to Outputs[tool] (or callTool's result if absent) and throws ToolError if the tool fails. Full docs: client.d.mts.
 export * from \"./client.mjs\";
@@ -172,12 +174,35 @@ fn write_summary(out: &mut String, tool: &Tool) {
     }
 }
 
-fn write_doc(out: &mut String, name: &str, tool: &Tool) {
+// Facts that say nothing to a caller: pydantic's default for an optional
+// argument, and the safe-integer bounds zod gives every integer.
+const IMPLIED: [&str; 3] = [
+    "default null",
+    "maximum 9007199254740991",
+    "minimum -9007199254740991",
+];
+
+fn facts_comment(arguments: &Notes) -> String {
+    let facts: Vec<String> = arguments
+        .iter()
+        .filter_map(|note| {
+            let facts = note.facts.iter().map(String::as_str);
+            let facts: Vec<&str> = facts.filter(|fact| !IMPLIED.contains(fact)).collect();
+            (!facts.is_empty()).then(|| format!("{}: {}", note.path, facts.join(", ")))
+        })
+        .collect();
+    if facts.is_empty() {
+        return String::new();
+    }
+    format!(" // {}", facts.join("; "))
+}
+
+fn write_doc(out: &mut String, name: &str, doc: Doc) {
     let Doc {
         description,
         arguments,
         returns,
-    } = doc(tool);
+    } = doc;
     let parameter = |path: &str, note: &str| format!("@param input.{path} - {note}");
     let arguments = section(
         &["@param input - The tool's arguments."],
@@ -208,8 +233,10 @@ fn write_types(catalog: &Catalog, tools: &Tools, scope: &Scope) -> [String; 2] {
     let mut exports = EXPORT_NAMES.map(|name| format!("export interface {name} {{\n"));
     let mut docs = String::from("export interface Docs {\n");
     for (name, tool) in &catalog.tools {
+        let doc = doc(&tools[name]);
+        let comments = [facts_comment(&doc.arguments), String::new()];
         write_summary(&mut exports[0], &tools[name]);
-        write_doc(&mut docs, name, &tools[name]);
+        write_doc(&mut docs, name, doc);
         for (index, shape) in tool.shapes().enumerate() {
             for &id in &shape.declared {
                 imported.push(scope.name(id));
@@ -220,7 +247,7 @@ fn write_types(catalog: &Catalog, tools: &Tools, scope: &Scope) -> [String; 2] {
             let name = key(name);
             let _ = write!(exports[index], "  {name}: ");
             write_type(&mut exports[index], &shape.value, scope);
-            exports[index].push_str(";\n");
+            let _ = writeln!(exports[index], ";{}", comments[index]);
             if shape.named.is_empty() {
                 continue;
             }

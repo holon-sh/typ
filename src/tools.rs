@@ -99,7 +99,23 @@ const TYPED: [&str; 16] = [
     "unevaluatedProperties",
 ];
 
-pub type Notes = Vec<(String, String)>;
+pub struct Note {
+    pub path: String,
+    pub description: String,
+    pub facts: Vec<String>,
+}
+
+impl Note {
+    fn text(&self) -> String {
+        if self.facts.is_empty() {
+            return self.description.clone();
+        }
+        let text = format!("{} ({})", self.description, self.facts.join(", "));
+        text.trim_start().into()
+    }
+}
+
+pub type Notes = Vec<Note>;
 
 pub struct Doc {
     pub description: Vec<String>,
@@ -120,7 +136,7 @@ pub fn section(lead: &[&str], notes: &Notes, item: impl Fn(&str, &str) -> String
     if notes.is_empty() {
         return Vec::new();
     }
-    let items = notes.iter().map(|(path, note)| item(path, note));
+    let items = notes.iter().map(|note| item(&note.path, &note.text()));
     lead.iter()
         .map(|line| line.to_string())
         .chain(items)
@@ -161,9 +177,26 @@ fn walk<'v>(
     if depth > DEPTH_LIMIT {
         return;
     }
-    let note = note(schema);
-    if !path.is_empty() && !note.is_empty() {
-        notes.push((plain(path), plain(&note)));
+    let (description, facts) = (description(schema), facts(schema));
+    if !path.is_empty() && !(description.is_empty() && facts.is_empty()) {
+        let path = plain(path);
+        match notes.iter_mut().find(|note| note.path == path) {
+            Some(note) => {
+                if !note.description.contains(&description) {
+                    note.description = format!("{} {description}", note.description).trim().into();
+                }
+                for fact in facts {
+                    if !note.facts.contains(&fact) {
+                        note.facts.push(fact);
+                    }
+                }
+            }
+            None => notes.push(Note {
+                path,
+                description,
+                facts,
+            }),
+        }
     }
     if let Some(Value::String(pointer)) = schema.get("$ref")
         && !followed.contains(&pointer.as_str())
@@ -195,13 +228,16 @@ fn walk<'v>(
     }
 }
 
-fn note(schema: &Object) -> String {
-    let description = match schema.get("description") {
-        Some(Value::String(text)) => text.split_whitespace().collect::<Vec<_>>().join(" "),
+fn description(schema: &Object) -> String {
+    match schema.get("description") {
+        Some(Value::String(text)) => plain(&text.split_whitespace().collect::<Vec<_>>().join(" ")),
         _ => String::new(),
-    };
+    }
+}
+
+fn facts(schema: &Object) -> Vec<String> {
     let scalar = |value: &Value| !matches!(value, Value::Array(_) | Value::Object(_));
-    let facts: Vec<String> = schema
+    schema
         .iter()
         .filter(|(key, value)| {
             !key.starts_with('$')
@@ -211,11 +247,6 @@ fn note(schema: &Object) -> String {
                     value => scalar(value),
                 }
         })
-        .map(|(key, value)| format!("{key} {}", encode(value)))
-        .collect();
-    if facts.is_empty() {
-        return description;
-    }
-    let note = format!("{description} ({})", facts.join(", "));
-    note.trim_start().into()
+        .map(|(key, value)| plain(&format!("{key} {}", encode(value))))
+        .collect()
 }
